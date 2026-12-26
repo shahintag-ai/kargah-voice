@@ -1,0 +1,60 @@
+ <!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تست صدای کارگاه</title>
+<style>
+body{font-family:Arial;text-align:center;padding:30px;background:#f2f2f7}
+button{font-size:22px;padding:18px;margin:10px;border:0;border-radius:14px;background:#176b45;color:white}
+button:disabled{opacity:.4}
+audio{width:100%;margin-top:20px}
+#status{font-size:18px;margin:20px;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<h2>آزمایش ضبط صدای کارگاه</h2>
+<button id="start">شروع ضبط</button>
+<button id="stop" disabled>پایان ضبط</button>
+<div id="status">آماده ضبط</div>
+<audio id="player" controls></audio>
+<script>
+let recorder, stream, chunks=[], url;
+const start=document.getElementById('start');
+const stop=document.getElementById('stop');
+const status=document.getElementById('status');
+const player=document.getElementById('player');
+start.onclick=async()=>{
+try{
+start.disabled=true;
+stream=await navigator.mediaDevices.getUserMedia({audio:true});
+recorder=new MediaRecorder(stream);
+chunks=[];
+recorder.ondataavailable=e=>{
+if(e.data.size)chunks.push(e.data);
+};
+recorder.onstop=()=>{
+const blob=new Blob(chunks,{type:recorder.mimeType||chunks[0]?.type});
+if(url)URL.revokeObjectURL(url);
+url=URL.createObjectURL(blob);
+player.src=url;
+stream.getTracks().forEach(t=>t.stop());
+status.textContent='ضبط تمام شد. صدا را پخش کنید.';
+start.disabled=false;
+stop.disabled=true;
+};
+recorder.start();
+status.textContent='در حال ضبط صدا...';
+stop.disabled=false;
+}catch(e){
+if(stream)stream.getTracks().forEach(t=>t.stop());
+status.textContent=e.name+' : '+e.message;
+start.disabled=false;
+}
+};
+stop.onclick=()=>{
+if(recorder?.state==='recording')recorder.stop();
+};
+</script>
+</body>
+</html>

@@ -1,60 +1,83 @@
- <!DOCTYPE html>
+<!doctype html>
 <html lang="fa" dir="rtl">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>تست صدای کارگاه</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>پیام صوتی کارگاه</title>
 <style>
-body{font-family:Arial;text-align:center;padding:30px;background:#f2f2f7}
-button{font-size:22px;padding:18px;margin:10px;border:0;border-radius:14px;background:#176b45;color:white}
-button:disabled{opacity:.4}
-audio{width:100%;margin-top:20px}
-#status{font-size:18px;margin:20px;overflow-wrap:anywhere}
+:root{color-scheme:light dark;font-family:system-ui,-apple-system,Arial,sans-serif;background:#e6e0f0;color:#332741}
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px}
+main{width:min(100%,380px);padding:30px 22px;background:#f6f1fc;border:1px solid #fff9;border-radius:28px;box-shadow:8px 10px 24px #48345a24;text-align:center}
+h1{font-size:20px;margin:0 0 24px}#time{font-size:44px;font-weight:650;font-variant-numeric:tabular-nums;direction:ltr}
+#status{min-height:48px;font-size:14px;line-height:1.55;margin:12px 0;overflow-wrap:anywhere}
+.controls{display:flex;justify-content:center;align-items:center;gap:14px}
+button{border:0;border-radius:19px;width:62px;height:62px;background:#674987;color:white;display:grid;place-items:center;cursor:pointer}
+button.secondary{background:#e2d9ed;color:#553b73}button:disabled{opacity:.42;cursor:default}
+button svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#record.recording{background:#b63649}audio{display:none} [hidden]{display:none!important}
 </style>
 </head>
-<body>
-<h2>آزمایش ضبط صدای کارگاه</h2>
-<button id="start">شروع ضبط</button>
-<button id="stop" disabled>پایان ضبط</button>
-<div id="status">آماده ضبط</div>
-<audio id="player" controls></audio>
+<body><main>
+<h1>پیام صوتی</h1><div id="time" aria-live="off">00:00</div>
+<div id="status" role="status">در حال اتصال به کارگاه…</div>
+<div class="controls">
+<button id="record" aria-label="شروع ضبط" disabled><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3m-3 0h6"/></svg></button>
+<button id="preview" class="secondary" aria-label="گوش دادن" hidden><svg viewBox="0 0 24 24"><path d="m8 5 12 7-12 7z"/></svg></button>
+<button id="send" aria-label="ارسال" hidden><svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/></svg></button>
+<button id="cancel" class="secondary" aria-label="لغو"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+</div><audio id="audio" preload="metadata"></audio></main>
 <script>
-let recorder, stream, chunks=[], url;
-const start=document.getElementById('start');
-const stop=document.getElementById('stop');
-const status=document.getElementById('status');
-const player=document.getElementById('player');
-start.onclick=async()=>{
-try{
-start.disabled=true;
-stream=await navigator.mediaDevices.getUserMedia({audio:true});
-recorder=new MediaRecorder(stream);
-chunks=[];
-recorder.ondataavailable=e=>{
-if(e.data.size)chunks.push(e.data);
-};
-recorder.onstop=()=>{
-const blob=new Blob(chunks,{type:recorder.mimeType||chunks[0]?.type});
-if(url)URL.revokeObjectURL(url);
-url=URL.createObjectURL(blob);
-player.src=url;
-stream.getTracks().forEach(t=>t.stop());
-status.textContent='ضبط تمام شد. صدا را پخش کنید.';
-start.disabled=false;
-stop.disabled=true;
-};
-recorder.start();
-status.textContent='در حال ضبط صدا...';
-stop.disabled=false;
-}catch(e){
-if(stream)stream.getTracks().forEach(t=>t.stop());
-status.textContent=e.name+' : '+e.message;
-start.disabled=false;
+'use strict';
+const $=id=>document.getElementById(id),record=$('record'),preview=$('preview'),send=$('send'),cancel=$('cancel'),audio=$('audio'),status=$('status'),time=$('time');
+const mic=record.innerHTML,stop='<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',play=preview.innerHTML,pause='<svg viewBox="0 0 24 24"><path d="M9 5v14m6-14v14"/></svg>';
+const p=new URLSearchParams(location.hash.slice(1)),origin=p.get('origin')||'',token=p.get('token')||'';
+const openerRef=window.opener,validOrigin=/^https:\/\/(?:script\.google\.com|[a-z0-9-]+-script\.googleusercontent\.com|script\.googleusercontent\.com)$/.test(origin),connectedMode=!!(openerRef&&validOrigin&&/^[a-f0-9-]{32,64}$/i.test(token));
+const standalone=!location.hash;let connected=false,recorder=null,stream=null,chunks=[],blob=null,url='',startAt=0,duration=0,timer=0,sendTimer=0,handshake=0,sending=false,closed=false;
+function post(kind,extra={}){if(connectedMode)openerRef.postMessage({kind,token,...extra},origin)}
+function clock(n){return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')}
+function cleanup(){clearInterval(timer);stream?.getTracks().forEach(t=>t.stop());stream=null}
+function tick(){const n=Math.min(180,Math.floor((performance.now()-startAt)/1000));time.textContent=clock(n);if(n>=180)stopRecording()}
+function stopRecording(){if(recorder?.state==='recording'){duration=Math.max(1,Math.min(180,Math.ceil((performance.now()-startAt)/1000)));recorder.stop();cleanup();record.disabled=true}}
+async function startRecording(){
+ if(closed||record.disabled||recorder?.state==='recording')return;
+ record.disabled=true;status.textContent='در حال دریافت مجوز میکروفون…';
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  if(closed){cleanup();return}
+  const mime=['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus'].find(x=>MediaRecorder.isTypeSupported?.(x));
+  recorder=new MediaRecorder(stream,{...(mime?{mimeType:mime}:{}),audioBitsPerSecond:64000});chunks=[];
+  recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data)};
+  recorder.onerror=()=>{cleanup();record.disabled=false;record.classList.remove('recording');record.innerHTML=mic;status.textContent='ضبط انجام نشد.'};
+  recorder.onstop=()=>{
+   cleanup();if(closed)return;
+   blob=new Blob(chunks,{type:recorder.mimeType||chunks[0]?.type||'audio/mp4'});chunks=[];
+   if(!blob.size||blob.size>8*1024*1024){blob=null;status.textContent='صدا خالی است یا حجم آن زیاد است.';record.innerHTML=mic;record.classList.remove('recording');record.disabled=false;return}
+   if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);audio.src=url;
+   record.hidden=true;preview.hidden=false;send.hidden=standalone;time.textContent=clock(duration);status.textContent=standalone?'صدا آماده پخش است.':'صدا آماده ارسال است.';
+  };
+  recorder.start(1000);startAt=performance.now();timer=setInterval(tick,200);record.classList.add('recording');record.innerHTML=stop;record.setAttribute('aria-label','پایان ضبط');record.disabled=false;status.textContent='در حال ضبط…';
+ }catch(e){cleanup();record.disabled=false;status.textContent='برای شروع، میکروفون را لمس کنید و اجازه ضبط بدهید.'}
 }
-};
-stop.onclick=()=>{
-if(recorder?.state==='recording')recorder.stop();
-};
-</script>
-</body>
-</html>
+record.onclick=()=>recorder?.state==='recording'?stopRecording():startRecording();
+preview.onclick=()=>{if(audio.paused)audio.play().catch(()=>{status.textContent='پخش صدا انجام نشد.'});else audio.pause()};
+audio.onplay=()=>{preview.innerHTML=pause;preview.setAttribute('aria-label','توقف پخش')};
+audio.onpause=audio.onended=()=>{preview.innerHTML=play;preview.setAttribute('aria-label','گوش دادن')};
+function setSending(value){sending=value;send.disabled=value;cancel.disabled=value;}
+function transmit(){if(!blob||!connected||sending)return;audio.pause();setSending(true);status.textContent='در حال ارسال به کارگاه…';post('KA_VOICE_SEND',{blob,duration});clearTimeout(sendTimer);sendTimer=setTimeout(()=>{setSending(false);status.textContent='پاسخ ارسال نرسید؛ دوباره ارسال را بزنید.'},105000)}
+send.onclick=transmit;
+cancel.onclick=()=>{if(sending)return;closed=true;stopRecording();cleanup();audio.pause();audio.removeAttribute('src');if(url)URL.revokeObjectURL(url);blob=null;post('KA_VOICE_CANCEL');if(standalone){location.reload();return}window.close();status.textContent='لغو شد. به کارگاه برگردید.';record.hidden=preview.hidden=send.hidden=cancel.hidden=true};
+window.addEventListener('message',e=>{
+ if(!connectedMode||e.source!==openerRef||e.origin!==origin||e.data?.token!==token)return;
+ switch(e.data.kind){
+ case 'KA_VOICE_READY_ACK':if(!connected){connected=true;clearInterval(handshake);record.disabled=false;status.textContent='شروع ضبط';void startRecording()}break;
+ case 'KA_VOICE_WAIT':status.textContent='در حال ارسال به کارگاه…';break;
+ case 'KA_VOICE_SENT':clearTimeout(sendTimer);closed=true;setSending(false);audio.pause();audio.removeAttribute('src');if(url)URL.revokeObjectURL(url);blob=null;status.textContent='ارسال شد. به کارگاه برگردید.';preview.hidden=send.hidden=cancel.hidden=true;try{openerRef.focus();window.close()}catch(e){}break;
+ case 'KA_VOICE_ERROR':clearTimeout(sendTimer);setSending(false);status.textContent=e.data.message||'ارسال انجام نشد؛ دوباره تلاش کنید.';break;
+ }
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRecording()});
+window.addEventListener('pagehide',()=>{closed=true;stopRecording();cleanup();if(url)URL.revokeObjectURL(url)});
+if(connectedMode){post('KA_VOICE_READY');handshake=setInterval(()=>post('KA_VOICE_READY'),650);setTimeout(()=>{if(!connected){clearInterval(handshake);status.textContent='اتصال به کارگاه برقرار نشد. صفحه را ببندید و از داخل چت دوباره باز کنید.'}},12000)}
+else if(standalone){record.disabled=false;status.textContent='آزمایش ضبط؛ بدون ارسال به کارگاه.'}
+else {status.textContent='اتصال امن به کارگاه برقرار نشد. صفحه را از داخل چت باز کنید.'}
+</script></body></html>

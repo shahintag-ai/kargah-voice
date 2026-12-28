@@ -25,15 +25,23 @@ button svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;s
 <button id="preview" class="secondary" aria-label="گوش دادن" hidden><svg viewBox="0 0 24 24"><path d="m8 5 12 7-12 7z"/></svg></button>
 <button id="send" aria-label="ارسال" hidden><svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/></svg></button>
 <button id="cancel" class="secondary" aria-label="لغو"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-</div><audio id="audio" preload="metadata"></audio></main>
+</div><button id="back" class="secondary" hidden aria-label="بازگشت به کارگاه" style="margin:14px auto 0;width:auto;padding:0 18px;height:44px">بازگشت به کارگاه</button><audio id="audio" preload="metadata"></audio></main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id),record=$('record'),preview=$('preview'),send=$('send'),cancel=$('cancel'),audio=$('audio'),status=$('status'),time=$('time');
 const mic=record.innerHTML,stop='<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',play=preview.innerHTML,pause='<svg viewBox="0 0 24 24"><path d="M9 5v14m6-14v14"/></svg>';
 const p=new URLSearchParams(location.hash.slice(1)),origin=p.get('origin')||'',token=p.get('token')||'';
+const back=$('back');
+let returnUrl='';try{const u=new URL(p.get('return')||'');if(u.origin==='https://script.google.com'&&/^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(u.pathname)){u.searchParams.set('kaReturn','notes');returnUrl=u.href}}catch(e){}
 const openerRef=window.opener,validOrigin=/^https:\/\/(?:script\.google\.com|[a-z0-9-]+-script\.googleusercontent\.com|script\.googleusercontent\.com)$/.test(origin),connectedMode=!!(openerRef&&validOrigin&&/^[a-f0-9-]{32,64}$/i.test(token));
 const standalone=!location.hash;let connected=false,recorder=null,stream=null,chunks=[],blob=null,url='',startAt=0,duration=0,timer=0,sendTimer=0,handshake=0,sending=false,closed=false;
-function post(kind,extra={}){if(connectedMode)openerRef.postMessage({kind,token,...extra},origin)}
+function post(kind,extra={}){if(connectedMode)try{openerRef.postMessage({kind,token,...extra},origin)}catch(e){}}
+function returnToChat(manual=false){
+ post('KA_VOICE_RETURN');
+ try{openerRef?.focus();window.close()}catch(e){}
+ if(manual&&returnUrl)setTimeout(()=>{if(!window.closed)location.replace(returnUrl)},250);
+}
+back.onclick=()=>returnToChat(true);
 function clock(n){return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')}
 function cleanup(){clearInterval(timer);stream?.getTracks().forEach(t=>t.stop());stream=null}
 function tick(){const n=Math.min(180,Math.floor((performance.now()-startAt)/1000));time.textContent=clock(n);if(n>=180)stopRecording()}
@@ -55,7 +63,7 @@ async function startRecording(){
    if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);audio.src=url;
    record.hidden=true;preview.hidden=false;send.hidden=standalone;time.textContent=clock(duration);status.textContent=standalone?'صدا آماده پخش است.':'صدا آماده ارسال است.';
   };
-  recorder.start(1000);startAt=performance.now();timer=setInterval(tick,200);record.classList.add('recording');record.innerHTML=stop;record.setAttribute('aria-label','پایان ضبط');record.disabled=false;status.textContent='در حال ضبط…';
+  recorder.start(1000);startAt=performance.now();timer=setInterval(tick,500);record.classList.add('recording');record.innerHTML=stop;record.setAttribute('aria-label','پایان ضبط');record.disabled=false;status.textContent='در حال ضبط…';
  }catch(e){cleanup();record.disabled=false;status.textContent='برای شروع، میکروفون را لمس کنید و اجازه ضبط بدهید.'}
 }
 record.onclick=()=>recorder?.state==='recording'?stopRecording():startRecording();
@@ -71,7 +79,7 @@ window.addEventListener('message',e=>{
  switch(e.data.kind){
  case 'KA_VOICE_READY_ACK':if(!connected){connected=true;clearInterval(handshake);record.disabled=false;status.textContent='شروع ضبط';void startRecording()}break;
  case 'KA_VOICE_WAIT':status.textContent='در حال ارسال به کارگاه…';break;
- case 'KA_VOICE_SENT':clearTimeout(sendTimer);closed=true;setSending(false);audio.pause();audio.removeAttribute('src');if(url)URL.revokeObjectURL(url);blob=null;status.textContent='ارسال شد. به کارگاه برگردید.';preview.hidden=send.hidden=cancel.hidden=true;try{openerRef.focus();window.close()}catch(e){}break;
+ case 'KA_VOICE_SENT':clearTimeout(sendTimer);closed=true;setSending(false);cleanup();audio.pause();audio.removeAttribute('src');audio.load();if(url)URL.revokeObjectURL(url);url='';blob=null;chunks=[];recorder=null;status.textContent='ارسال شد.';preview.hidden=send.hidden=cancel.hidden=true;back.hidden=false;returnToChat();break;
  case 'KA_VOICE_ERROR':clearTimeout(sendTimer);setSending(false);status.textContent=e.data.message||'ارسال انجام نشد؛ دوباره تلاش کنید.';break;
  }
 });
